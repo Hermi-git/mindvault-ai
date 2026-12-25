@@ -75,6 +75,55 @@ class SessionResponse(BaseModel):
     created_at: str | None = None
 
 
+class ChatSessionItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str
+    title: str
+    created_at: str | None = None
+    last_message_at: str | None = None
+
+
+class ChatSessionsListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[ChatSessionItem]
+    total: int
+    page: int
+    page_size: int
+
+
+class ChatMessageItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str
+    role: str
+    content: str
+    citations: list[dict]
+    created_at: str | None = None
+    saved: bool = False
+    stopped: bool = False
+    model: str | None = None
+
+
+class SavedAnswerItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str
+    session_id: str
+    question: str
+    answer: str
+    citations: list[dict]
+    saved_at: str | None = None
+
+
+class SavedAnswersResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[SavedAnswerItem]
+
+
+class ChatSessionDetailResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    session: ChatSessionItem
+    messages: list[ChatMessageItem]
+
+
 class UsageResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     org_id: str

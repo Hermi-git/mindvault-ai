@@ -279,13 +279,6 @@ def get_hybrid_search_service() -> HybridSearchService:
     )
 
 
-def get_llm() -> OpenAIAdapter:
-    return OpenAIAdapter(
-        api_key=settings.openai_api_key,
-        model=settings.openai_models[0],
-    )
-
-
 def get_model_providers() -> list[Provider]:
     """In order of preference: the first one with a key answers by default."""
     return [
@@ -319,11 +312,10 @@ def get_chat_service() -> ChatService:
     return ChatService(
         hybrid_search=get_hybrid_search_service(),
         reranker=get_reranker(),
-        llm=get_llm(),
+        models=get_model_service(),
         uow_factory=get_uow_factory(),
         candidate_pool=settings.retrieval_candidate_pool,
         context_max_tokens=settings.context_max_tokens,
-        model=settings.openai_models[0],
         usage_service=get_usage_service(),
     )
 

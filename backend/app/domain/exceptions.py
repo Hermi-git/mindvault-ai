@@ -5,6 +5,10 @@ class DomainError(Exception):
     pass
 
 
+class ChatSessionNotFoundError(DomainError):
+    pass
+
+
 class DocumentEmptyError(DomainError):
     pass
 

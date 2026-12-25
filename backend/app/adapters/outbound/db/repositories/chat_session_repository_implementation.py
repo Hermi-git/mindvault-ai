@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select, update, delete as sa_delete
+from sqlalchemy import delete as sa_delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.chat_session import ChatSession
@@ -36,6 +36,29 @@ class ChatSessionRepositoryImplementation(ChatSessionRepository):
         orm = result.scalar_one_or_none()
         if orm is None:
             raise NotFound(f"ChatSession {session_id} not found")
+        return self._to_domain(orm)
+
+    async def list_chat_sessions(
+        self, *, org_id: UUID, user_id: UUID, page: int = 1, page_size: int = 20
+    ) -> tuple[list[ChatSession], int]:
+        owned = (ChatSessionORM.org_id == org_id, ChatSessionORM.user_id == user_id)
+        latest = func.coalesce(
+            ChatSessionORM.last_message_at, ChatSessionORM.created_at
+        )
+        rows = await self.db_session.execute(
+            select(ChatSessionORM)
+            .where(*owned)
+            .order_by(latest.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        total = await self.db_session.execute(
+            select(func.count()).select_from(ChatSessionORM).where(*owned)
+        )
+        return [self._to_domain(orm) for orm in rows.scalars()], int(total.scalar_one())
+
+    @staticmethod
+    def _to_domain(orm: ChatSessionORM) -> ChatSession:
         return ChatSession(
             id=orm.id,
             org_id=orm.org_id,

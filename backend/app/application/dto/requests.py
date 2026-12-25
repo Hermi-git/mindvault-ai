@@ -1,6 +1,16 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, StrictStr
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+)
 
 
 class RegisterRequest(BaseModel):
@@ -76,9 +86,21 @@ class CreateSessionRequest(BaseModel):
     title: StrictStr = Field(..., min_length=1, max_length=255)
 
 
+DocumentId = Annotated[
+    StrictStr, Field(pattern="^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+]
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     message: StrictStr = Field(..., min_length=1, max_length=10000)
+    # Answer from these documents only. Empty means the whole library.
+    document_ids: list[DocumentId] = Field(default_factory=list, max_length=20)
+    style: Literal["balanced", "brief", "detailed", "steps"] = "balanced"
+    # "provider:model", for example "gemini:gemini-helium". None means the default.
+    model: StrictStr | None = Field(
+        default=None, pattern=r"^[a-z]{1,32}:[A-Za-z0-9._:-]{1,150}$"
+    )
 
 
 class SaveModelKeyRequest(BaseModel):
@@ -89,6 +111,16 @@ class SaveModelKeyRequest(BaseModel):
         hide_input_in_errors=True,
     )
     api_key: StrictStr = Field(..., pattern=r"^[\x21-\x7e]{16,400}$", repr=False)
+
+
+class RenameSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    title: StrictStr = Field(..., min_length=1, max_length=255)
+
+
+class SaveAnswerRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    saved: StrictBool
 
 
 class SearchRequest(BaseModel):
