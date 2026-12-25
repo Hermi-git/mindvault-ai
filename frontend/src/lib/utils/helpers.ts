@@ -71,12 +71,12 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 /**
  * Debounce function
  */
-export function debounce<T extends (...args: any[]) => any>(
-  func: T,
-  wait: number
-): (...args: Parameters<T>) => void {
+export function debounce<Args extends unknown[]>(
+  func: (...args: Args) => void,
+  wait: number,
+): (...args: Args) => void {
   let timeout: NodeJS.Timeout;
-  return function (...args: Parameters<T>) {
+  return function (...args: Args) {
     clearTimeout(timeout);
     timeout = setTimeout(() => func(...args), wait);
   };
@@ -85,12 +85,12 @@ export function debounce<T extends (...args: any[]) => any>(
 /**
  * Throttle function
  */
-export function throttle<T extends (...args: any[]) => any>(
-  func: T,
-  limit: number
-): (...args: Parameters<T>) => void {
+export function throttle<Args extends unknown[]>(
+  func: (...args: Args) => void,
+  limit: number,
+): (...args: Args) => void {
   let inThrottle: boolean;
-  return function (...args: Parameters<T>) {
+  return function (...args: Args) {
     if (!inThrottle) {
       func(...args);
       inThrottle = true;
