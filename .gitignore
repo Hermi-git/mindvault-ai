@@ -152,3 +152,6 @@ var
 *.egg-info/
 venv
 .venv
+
+# Local design notes
+/DESIGN.md
