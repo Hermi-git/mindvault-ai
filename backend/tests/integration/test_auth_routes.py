@@ -117,3 +117,26 @@ def test_switch_org(authed_client, test_user_id, test_org_id) -> None:
     app.dependency_overrides.pop(Container.get_switch_org_service, None)
     assert response.status_code == 200
     assert response.json()["access_token"] == "new-access"
+
+
+@pytest.mark.integration
+def test_login_returns_mfa_challenge(api_client) -> None:
+    class FakeIAM:
+        async def login(self, **kwargs):
+            return {
+                "mfa_required": True,
+                "mfa_attempt_token": "partial",
+                "expires_in_seconds": 300,
+            }
+
+    app.dependency_overrides[Container.get_iam_service] = lambda: FakeIAM()
+    response = api_client.post(
+        "/api/v1/auth/login",
+        json={"email": "u@test.com", "password": "password123"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "MFA_REQUIRED",
+        "mfa_attempt_token": "partial",
+        "expires_in_seconds": 300,
+    }

@@ -97,20 +97,26 @@ class TokenService:
         return token, jti
 
     def decode(self, token: str) -> dict[str, Any]:
-        header = jwt.get_unverified_header(token)
-        kid = header.get("kid")
-        if not kid or kid not in self._keys:
-            raise ValueError("Unknown token key")
-        return jwt.decode(
-            token,
-            self._keys[kid],
-            algorithms=["HS256"],
-            audience=self._audience,
-            issuer=self._issuer,
-            options={
-                "require": ["exp", "iat", "nbf", "iss", "aud", "sub", "jti", "type"]
-            },
-        )
+        """Verify a token. Any problem with it is raised as ``ValueError``, which
+        the API turns into a 401 so clients know to refresh."""
+        try:
+            kid = jwt.get_unverified_header(token).get("kid")
+            if not kid or kid not in self._keys:
+                raise ValueError("Unknown token key")
+            return jwt.decode(
+                token,
+                self._keys[kid],
+                algorithms=["HS256"],
+                audience=self._audience,
+                issuer=self._issuer,
+                options={
+                    "require": ["exp", "iat", "nbf", "iss", "aud", "sub", "jti", "type"]
+                },
+            )
+        except jwt.ExpiredSignatureError as exc:
+            raise ValueError("Token has expired") from exc
+        except jwt.InvalidTokenError as exc:
+            raise ValueError("Invalid token") from exc
 
     async def issue_access(self, *, claims: dict[str, Any], ttl_seconds: int) -> str:
         token, _ = self._encode(

@@ -30,6 +30,25 @@ class MeResponse(BaseModel):
     role: str
 
 
+class ProfileResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    user_id: str
+    email: str
+    full_name: str
+    role: str
+    mfa_enabled: bool
+    org_id: str
+    org_name: str
+
+
+class InvitationPreviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    email: str
+    role: str
+    organization_name: str
+    has_account: bool
+
+
 class MFAPartialResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     status: str = "MFA_REQUIRED"

@@ -158,7 +158,7 @@ def get_login_user_service():
 def get_switch_org_service():
     return SwitchOrganizationService(
         uow_factory=get_uow_factory(),
-        token_provider=get_token_provider(),
+        token_service=get_token_service(),
         access_token_ttl_seconds=settings.access_token_ttl_seconds,
         refresh_token_ttl_seconds=settings.refresh_token_ttl_seconds,
     )

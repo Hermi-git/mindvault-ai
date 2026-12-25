@@ -28,7 +28,7 @@ class Settings:
     login_hard_lock_seconds: int = int(os.getenv("LOGIN_HARD_LOCK_SECONDS", "86400"))
     invitation_signing_secret: str = os.getenv("INVITATION_SIGNING_SECRET", "").strip()
     frontend_base_url: str = os.getenv(
-        "FRONTEND_BASE_URL", "http://localhost:5173"
+        "FRONTEND_BASE_URL", "http://localhost:3000"
     ).rstrip("/")
     celery_broker_url: str = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/1")
     celery_result_backend: str = os.getenv(

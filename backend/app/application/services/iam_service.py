@@ -417,6 +417,68 @@ class IAMService:
             "expires_in_hours": hours,
         }
 
+    async def get_profile(self, *, actor_claims: dict) -> dict:
+        async with self._session_factory() as session:
+            row = (
+                await session.execute(
+                    select(UserORM, OrganizationORM.name)
+                    .join(
+                        OrganizationMembershipORM,
+                        OrganizationMembershipORM.user_id == UserORM.id,
+                    )
+                    .join(
+                        OrganizationORM,
+                        OrganizationORM.id == OrganizationMembershipORM.org_id,
+                    )
+                    .where(
+                        UserORM.id == UUID(str(actor_claims["sub"])),
+                        OrganizationORM.id == UUID(str(actor_claims["org_id"])),
+                    )
+                )
+            ).one_or_none()
+        if row is None:
+            raise ValueError("Profile not found")
+        user, org_name = row
+        return {
+            "user_id": str(user.id),
+            "email": user.email,
+            "full_name": user.full_name or "",
+            "role": str(actor_claims.get("role", "member")).lower(),
+            "mfa_enabled": bool(user.mfa_enabled),
+            "org_id": str(actor_claims["org_id"]),
+            "org_name": org_name,
+        }
+
+    async def preview_invitation(self, *, token: str) -> dict:
+        payload = self._invitation_service.verify(token)
+        async with self._session_factory() as session:
+            row = (
+                await session.execute(
+                    select(OrganizationInvitationORM, OrganizationORM.name)
+                    .join(
+                        OrganizationORM,
+                        OrganizationORM.id == OrganizationInvitationORM.org_id,
+                    )
+                    .where(OrganizationInvitationORM.id == UUID(payload["invite_id"]))
+                )
+            ).one_or_none()
+            if row is None:
+                raise ValueError("Invitation not found or no longer valid")
+            invitation, org_name = row
+            if invitation.consumed_at is not None:
+                raise ValueError("Invitation already used")
+            account = (
+                await session.execute(
+                    select(UserORM.id).where(UserORM.email == invitation.email)
+                )
+            ).scalar_one_or_none()
+        return {
+            "email": invitation.email,
+            "role": invitation.role,
+            "organization_name": org_name,
+            "has_account": account is not None,
+        }
+
     async def accept_invitation(self, *, token: str, user_id: UUID) -> None:
         payload = self._invitation_service.verify(token)
         invite_uuid = UUID(payload["invite_id"])
