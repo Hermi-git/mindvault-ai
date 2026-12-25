@@ -14,10 +14,7 @@ from app.domain.entities.chat_message import ChatMessage
 from app.domain.entities.chat_session import ChatSession
 from app.domain.ports.outbound.llm_port import LLMPort
 from app.domain.ports.outbound.reranker import Reranker
-from app.domain.services.citation_policy import (
-    extract_citations_from_chunks,
-    rank_citations,
-)
+from app.domain.services.citation_policy import extract_citations_from_chunks
 from app.domain.services.context_builder import build_context, count_tokens
 from app.infrastructure.prompts.loader import SYSTEM_PROMPT_TEMPLATE
 
@@ -106,8 +103,8 @@ class ChatService:
             max_tokens=self._context_max_tokens,
             model=self._model,
         )
-        citations = rank_citations(extract_citations_from_chunks(used_chunks))
-        citations_as_dicts = [c.__dict__ for c in citations]
+        citations = extract_citations_from_chunks(used_chunks)
+        citations_as_dicts = [c.to_dict() for c in citations]
 
         async with self._uow_factory() as uow:
             await self._ensure_session(

@@ -160,10 +160,13 @@ class FakeDocumentRepo:
         page: int = 1,
         page_size: int = 20,
         status: str | None = None,
+        title: str | None = None,
     ) -> tuple[list[Document], int]:
         items = [d for d in self.documents.values() if d.org_id == org_id]
         if status:
             items = [d for d in items if d.status.value == status]
+        if title:
+            items = [d for d in items if title.lower() in d.title.lower()]
         total = len(items)
         start = (page - 1) * page_size
         return items[start : start + page_size], total
@@ -263,6 +266,7 @@ class FakeEmbedder:
 class FakeVectorStore:
     def __init__(self) -> None:
         self.upserted: list[dict] = []
+        self.deleted: list[dict] = []
 
     async def upsert(self, *, vectors: list, namespace: str) -> None:
         self.upserted.append({"vectors": vectors, "namespace": namespace})
@@ -270,8 +274,8 @@ class FakeVectorStore:
     async def query_by_similarity(self, **kwargs: Any) -> list[dict]:
         return []
 
-    async def delete_by_document_id(self, *, document_id: str, namespace: str) -> None:
-        pass
+    async def delete_by_document_id(self, *, document_id: str, org_id: str) -> None:
+        self.deleted.append({"document_id": document_id, "org_id": org_id})
 
 
 def make_document(

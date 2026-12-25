@@ -18,14 +18,79 @@ class ChunkingConfig:
             raise ValueError("chunk_overlap_chars must be in [0, chunk_size_chars)")
 
 
+PAGE_BREAK = "\f"
+
+_PAGED_TYPES = {"pdf", "application/pdf"}
+_LINED_TYPES = {"text", "txt", "text/plain", "markdown", "md", "text/markdown"}
+
+
+@dataclass(slots=True, frozen=True)
+class TextChunk:
+    """A passage plus where it sits in the source document."""
+
+    content: str
+    page: int | None = None
+    line_start: int | None = None
+    line_end: int | None = None
+
+
 def chunk_text(text: str, *, config: ChunkingConfig) -> list[str]:
-    normalized = (text or "").strip()
+    source = text or ""
+    return [source[start:end] for start, end in _chunk_spans(source, config=config)]
+
+
+def chunk_document(
+    text: str, *, source_type: str, config: ChunkingConfig
+) -> list[TextChunk]:
+    """Chunk extracted text and record the page and lines of every passage.
+
+    PDFs are chunked page by page, so a passage never spans two pages and its
+    citation is exact. Lines are counted within the page for PDFs and within
+    the file for plain text. Word files have neither once extracted, so their
+    position is left out rather than guessed.
+    """
+    source = text or ""
+    kind = (source_type or "").lower()
+    if kind in _PAGED_TYPES:
+        return [
+            chunk
+            for page, page_text in enumerate(source.split(PAGE_BREAK), start=1)
+            # Pages are joined by "\n\f\n": drop the newline that follows a break.
+            for chunk in _chunks_with_lines(
+                page_text if page == 1 else page_text.removeprefix("\n"),
+                config=config,
+                page=page,
+            )
+        ]
+    if kind in _LINED_TYPES:
+        return _chunks_with_lines(source, config=config)
+    return [TextChunk(content=content) for content in chunk_text(source, config=config)]
+
+
+def _chunks_with_lines(
+    source: str, *, config: ChunkingConfig, page: int | None = None
+) -> list[TextChunk]:
+    return [
+        TextChunk(
+            content=source[start:end],
+            page=page,
+            line_start=source.count("\n", 0, start) + 1,
+            line_end=source.count("\n", 0, end) + 1,
+        )
+        for start, end in _chunk_spans(source, config=config)
+    ]
+
+
+def _chunk_spans(source: str, *, config: ChunkingConfig) -> list[tuple[int, int]]:
+    """Trimmed ``(start, end)`` offsets of each chunk within ``source``."""
+    normalized = source.strip()
     if not normalized:
         return []
+    offset = len(source) - len(source.lstrip())
 
     size = config.chunk_size_chars
     overlap = config.chunk_overlap_chars
-    chunks: list[str] = []
+    spans: list[tuple[int, int]] = []
     start = 0
     n = len(normalized)
     while start < n:
@@ -35,13 +100,15 @@ def chunk_text(text: str, *, config: ChunkingConfig) -> list[str]:
             split = _find_safe_break(window)
             if split > 0:
                 end = start + split
-        chunk = normalized[start:end].strip()
-        if chunk:
-            chunks.append(chunk)
+        window = normalized[start:end]
+        if window.strip():
+            left = start + len(window) - len(window.lstrip())
+            right = start + len(window.rstrip())
+            spans.append((offset + left, offset + right))
         if end == n:
             break
         start = max(end - overlap, start + 1)
-    return chunks
+    return spans
 
 
 def _find_safe_break(window: str) -> int:

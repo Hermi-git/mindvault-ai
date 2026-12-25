@@ -93,6 +93,7 @@ class PGVectorStore(VectorStore):
         alpha: float = 0.5,
         user_reranker: bool = True,
         namespace: str | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         if not query_vector or not len(query_vector):
             logger.warning("Empty query vector provided")
@@ -106,6 +107,10 @@ class PGVectorStore(VectorStore):
             where_clause = "WHERE org_id = :org_id"
             if namespace:
                 where_clause += " AND namespace = :namespace"
+            if document_ids:
+                where_clause += (
+                    " AND metadata::jsonb ->> 'document_id' = ANY(:document_ids)"
+                )
 
             stmt = sa.text(("""
                     SELECT
@@ -125,6 +130,8 @@ class PGVectorStore(VectorStore):
             }
             if namespace:
                 params["namespace"] = namespace
+            if document_ids:
+                params["document_ids"] = document_ids
 
             result = await conn.execute(stmt, params)
             rows = result.fetchall()

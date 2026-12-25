@@ -1,72 +1,65 @@
-from typing import List, Dict, Any, Optional
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any, List, Optional
+
 from app.domain.value_objects.document import Document
 
 
+@dataclass(slots=True, frozen=True)
 class Citation:
+    """Where one retrieved passage came from.
 
-    def __init__(
-        self,
-        source: str,
-        page_number: Optional[int] = None,
-        line_from: Optional[int] = None,
-        line_to: Optional[int] = None,
-        score: float = 0.0,
-    ):
-        self.source = source
-        self.page_number = page_number
-        self.line_from = line_from
-        self.line_to = line_to
-        self.score = score
+    ``number`` matches the ``[n]`` marker the model writes in its answer.
+    """
 
-    def __repr__(self) -> str:
-        return (
-            f"Citation(source={self.source}, page={self.page_number}, "
-            f"lines=({self.line_from}-{self.line_to}), score={self.score:.4f})"
-        )
+    source: str
+    number: int = 0
+    document_id: Optional[str] = None
+    chunk_index: Optional[int] = None
+    page_number: Optional[int] = None
+    line_from: Optional[int] = None
+    line_to: Optional[int] = None
+    text: str = ""
+    score: float = 0.0
 
-    def __eq__(self, other: Any) -> bool:
-        if not isinstance(other, Citation):
-            return NotImplemented
-        return (
-            self.source == other.source
-            and self.page_number == other.page_number
-            and self.line_from == other.line_from
-            and self.line_to == other.line_to
-        )
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
-    def __hash__(self) -> int:
-        return hash((self.source, self.page_number, self.line_from, self.line_to))
+    @property
+    def location(self) -> str:
+        parts = [self.source]
+        if self.page_number is not None:
+            parts.append(f"page {self.page_number}")
+        if self.line_from is not None:
+            if self.line_to is None or self.line_to == self.line_from:
+                parts.append(f"line {self.line_from}")
+            else:
+                parts.append(f"lines {self.line_from}-{self.line_to}")
+        return ", ".join(parts)
+
+
+def _as_int(value: Any) -> Optional[int]:
+    # Pinecone returns every number as a float.
+    return int(value) if value is not None else None
+
+
+def citation_for(chunk: Document, number: int = 0) -> Citation:
+    metadata = chunk.metadata or {}
+    document_id = metadata.get("document_id")
+    return Citation(
+        source=metadata.get("file_name") or "Unknown",
+        number=number,
+        document_id=str(document_id) if document_id else None,
+        chunk_index=_as_int(metadata.get("chunk_index")),
+        page_number=_as_int(metadata.get("page_number")),
+        line_from=_as_int(metadata.get("line_from")),
+        line_to=_as_int(metadata.get("line_to")),
+        text=chunk.text,
+        score=chunk.score,
+    )
 
 
 def extract_citations_from_chunks(chunks: List[Document]) -> List[Citation]:
-    citations: Dict[int, Citation] = {}
-
-    for chunk in chunks:
-        metadata = chunk.metadata or {}
-        source = metadata.get("file_name", "Unknown")
-        page_number = metadata.get("page_number")
-        line_from = metadata.get("line_from")
-        line_to = metadata.get("line_to")
-
-        citation = Citation(
-            source=source,
-            page_number=page_number,
-            line_from=line_from,
-            line_to=line_to,
-            score=chunk.score,
-        )
-
-        if page_number is not None:
-            if (
-                page_number not in citations
-                or citation.score > citations[page_number].score
-            ):
-                citations[page_number] = citation
-        else:
-            citations[hash(citation)] = citation
-
-    return list(citations.values())
-
-
-def rank_citations(citations: List[Citation]) -> List[Citation]:
-    return sorted(citations, key=lambda c: c.score, reverse=True)
+    """One citation per passage, numbered from 1 in the order given."""
+    return [citation_for(chunk, number) for number, chunk in enumerate(chunks, 1)]

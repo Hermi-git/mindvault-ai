@@ -35,6 +35,7 @@ class VectorRetriever:
             query_vector=query_vector,
             org_id=str(org_id),
             top_k=top_k,
+            namespace=str(org_id),
         )
 
         results: list[Document] = []

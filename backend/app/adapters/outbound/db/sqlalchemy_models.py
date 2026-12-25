@@ -6,6 +6,7 @@ from typing import Any
 import uuid
 
 from sqlalchemy import (
+    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -15,7 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -255,6 +256,11 @@ class DocumentChunkORM(Base):
     citation_page_end: Mapped[int | None] = mapped_column(nullable=True)
     citation_line_start: Mapped[int | None] = mapped_column(nullable=True)
     citation_line_end: Mapped[int | None] = mapped_column(nullable=True)
+    search_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english', content)", persisted=True),
+        deferred=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -262,6 +268,11 @@ class DocumentChunkORM(Base):
     __table_args__ = (
         UniqueConstraint("document_id", "chunk_index", name="uq_chunks_doc_index"),
         Index("ix_chunks_org_document", "org_id", "document_id"),
+        Index(
+            "ix_document_chunks_search_vector",
+            "search_vector",
+            postgresql_using="gin",
+        ),
     )
 
 
@@ -285,7 +296,7 @@ class ChatSessionORM(Base):
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     metadata_json: Mapped[dict] = mapped_column(
-        "metadata", JSONB, nullable=True, default=dict
+        "metadata", JSONB, nullable=False, default=dict
     )
     last_message_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

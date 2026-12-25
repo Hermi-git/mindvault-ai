@@ -18,7 +18,8 @@ class VectorStore(ABC):
         limit: int = 50,
         alpha: float = 0.5,
         user_reranker: bool = True,
-        namespace: Optional[str] = None
+        namespace: Optional[str] = None,
+        document_ids: Optional[List[str]] = None
     ) -> List[Dict[str, Any]]: ...
 
     @abstractmethod

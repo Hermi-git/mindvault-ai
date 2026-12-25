@@ -1,5 +1,12 @@
-from sqlalchemy import text as sa_text
+from __future__ import annotations
+
+from uuid import UUID
+
+from sqlalchemy import func, select
+
+from app.adapters.outbound.db.sqlalchemy_models import DocumentChunkORM, DocumentORM
 from app.domain.ports.outbound.full_text_search import FullTextSearch
+from app.domain.services.passage import passage_metadata, vector_id
 from app.domain.value_objects.document import Document
 
 
@@ -8,49 +15,55 @@ class FTSAdapter(FullTextSearch):
         self._session_factory = session_factory
 
     async def search(
-        self, *, query: str, org_id: str, top_k: int = 5
+        self,
+        *,
+        query: str,
+        org_id: str,
+        top_k: int = 5,
+        document_ids: list[str] | None = None,
     ) -> list[Document]:
-        ts_query = sa_text("""
-            SELECT
-                dc.id,
-                dc.content AS text,
-                ts_rank_cd(dc.__ts_vector__, plainto_tsquery('english', :query))
-                AS score,
-                'key' as source,
-                dc.metadata_json as metadata
-            FROM
-                document_chunks dc
-            WHERE
-                dc.org_id = :org_id AND
-                dc.__ts_vector__ @@ plainto_tsquery('english', :query)
-            ORDER BY
-                score DESC
-            LIMIT :top_k;
-            """)
-
-        async with self._session_factory() as session:
-            result = await session.execute(
-                ts_query, {"query": query, "org_id": org_id, "top_k": top_k}
+        ts_query = func.plainto_tsquery("english", query)
+        # Flag 32 maps the rank into 0..1.
+        score = func.ts_rank_cd(DocumentChunkORM.search_vector, ts_query, 32)
+        stmt = (
+            select(DocumentChunkORM, DocumentORM.title, score.label("score"))
+            .join(DocumentORM, DocumentORM.id == DocumentChunkORM.document_id)
+            .where(
+                DocumentChunkORM.org_id == UUID(str(org_id)),
+                DocumentChunkORM.search_vector.op("@@")(ts_query),
             )
+            .order_by(score.desc())
+            .limit(top_k)
+        )
+        if document_ids:
+            stmt = stmt.where(
+                DocumentChunkORM.document_id.in_([UUID(i) for i in document_ids])
+            )
+        async with self._session_factory() as session:
+            rows = (await session.execute(stmt)).all()
 
-            docs = []
-            for row in result.fetchall():
-                content_text = (row.text or "").strip()
-                if not content_text:
-                    continue
-                score = row.score or 0.0
-                if score < 0.0:
-                    score = 0.0
-                elif score > 1.0:
-                    score = 1.0
-                docs.append(
-                    Document(
-                        id=row.id,
-                        text=content_text,
-                        score=score,
-                        source=row.source,
-                        metadata=row.metadata,
-                    )
-                )
+        return [
+            self._to_document(chunk, title, float(rank or 0.0))
+            for chunk, title, rank in rows
+            if (chunk.content or "").strip()
+        ]
 
-            return docs
+    @staticmethod
+    def _to_document(chunk: DocumentChunkORM, title: str, score: float) -> Document:
+        score = min(max(score, 0.0), 1.0)
+        return Document(
+            id=vector_id(chunk.document_id, chunk.chunk_index),
+            text=chunk.content.strip(),
+            score=score,
+            source="key",
+            metadata=passage_metadata(
+                document_id=chunk.document_id,
+                file_name=title,
+                chunk_index=chunk.chunk_index,
+                page_number=chunk.citation_page_start,
+                line_from=chunk.citation_line_start,
+                line_to=chunk.citation_line_end,
+            ),
+            key_score=score,
+            retrieval_sources=["key"],
+        )

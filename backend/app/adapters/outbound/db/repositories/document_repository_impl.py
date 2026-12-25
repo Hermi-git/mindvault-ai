@@ -89,11 +89,16 @@ class DocumentRepositoryImpl(DocumentRepository):
         page: int = 1,
         page_size: int = 20,
         status: str | None = None,
+        title: str | None = None,
     ) -> tuple[list[Document], int]:
         async with self._session_factory() as session:
             base_stmt = select(DocumentORM).where(DocumentORM.org_id == org_id)
             if status:
                 base_stmt = base_stmt.where(DocumentORM.status == status)
+            if title:
+                base_stmt = base_stmt.where(
+                    DocumentORM.title.icontains(title, autoescape=True)
+                )
             offset = max(0, (page - 1) * page_size)
             rows = (
                 (
@@ -106,13 +111,7 @@ class DocumentRepositoryImpl(DocumentRepository):
                 .scalars()
                 .all()
             )
-            count_stmt = (
-                select(func.count())
-                .select_from(DocumentORM)
-                .where(DocumentORM.org_id == org_id)
-            )
-            if status:
-                count_stmt = count_stmt.where(DocumentORM.status == status)
+            count_stmt = select(func.count()).select_from(base_stmt.subquery())
             total = (await session.execute(count_stmt)).scalar_one()
         return [_document_orm_to_entity(r) for r in rows], int(total)
 
@@ -159,10 +158,10 @@ class DocumentRepositoryImpl(DocumentRepository):
     ) -> None:
         values: dict[str, object] = {
             "status": status,
+            # Always written, so a successful retry clears the old error.
+            "error_message": error_message,
             "updated_at": datetime.now(timezone.utc),
         }
-        if error_message is not None:
-            values["error_message"] = error_message
         if chunk_count is not None:
             values["chunk_count"] = chunk_count
         if token_count is not None:
@@ -195,10 +194,10 @@ class SyncDocumentRepositoryImpl(SyncDocumentRepository):
     ) -> None:
         values: dict[str, object] = {
             "status": status,
+            # Always written, so a successful retry clears the old error.
+            "error_message": error_message,
             "updated_at": datetime.now(timezone.utc),
         }
-        if error_message is not None:
-            values["error_message"] = error_message
         if chunk_count is not None:
             values["chunk_count"] = chunk_count
         if token_count is not None:

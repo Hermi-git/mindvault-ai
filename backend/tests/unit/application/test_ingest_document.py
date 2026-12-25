@@ -178,3 +178,24 @@ async def test_ingest_marks_failed_when_enqueue_raises() -> None:
         )
     )
     assert doc.status == DocumentStatus.FAILED
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_failed_document_can_be_retried() -> None:
+    org_id = uuid4()
+    failed = make_document(org_id=org_id, status=DocumentStatus.FAILED)
+    failed.error_message = "boom"
+    enqueued: list[str] = []
+    service = IngestDocumentService(
+        document_repository=FakeDocumentRepo(documents={failed.id: failed}),
+        object_storage=FakeMemoryStorage(),
+        enqueue_processing=lambda document_id: enqueued.append(document_id),
+        max_size_bytes=100,
+        allowed_source_types={"text"},
+    )
+    result = await service.reprocess(document_id=failed.id, org_id=org_id)
+    assert result is not None
+    assert (result.status, result.error_message) == (DocumentStatus.PENDING, None)
+    assert enqueued == [str(failed.id)]
+    assert await service.reprocess(document_id=failed.id, org_id=uuid4()) is None

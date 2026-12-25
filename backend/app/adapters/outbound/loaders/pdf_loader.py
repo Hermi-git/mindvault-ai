@@ -43,6 +43,6 @@ class PDFDocumentLoader(DocumentLoader):
             except Exception:
                 logger.exception("Failed to extract text from PDF page %d", page_number)
                 text = ""
-            if text:
-                pages.append(text)
+            # Keep blank pages so page numbers still match the original file.
+            pages.append(text)
         return "\n\f\n".join(pages)

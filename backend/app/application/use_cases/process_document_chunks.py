@@ -14,9 +14,10 @@ from app.domain.ports.outbound.document_repository import SyncDocumentRepository
 from app.domain.ports.outbound.embedding_provider import SyncEmbeddingProvider
 from app.domain.ports.outbound.object_storage import ObjectStorage
 from app.domain.ports.outbound.vector_store import VectorStore
+from app.domain.services.passage import passage_metadata, vector_id
 from app.domain.services.chunking_policy import (
     ChunkingConfig,
-    chunk_text,
+    chunk_document,
     estimate_token_count,
 )
 
@@ -62,7 +63,9 @@ class ProcessDocumentChunksService(ProcessDocumentChunksUseCase):
         try:
             raw = self._storage.get_object(key=document.storage_url)
             text = self._loaders.load_text(data=raw, source_type=document.source_type)
-            pieces = chunk_text(text, config=self._chunking)
+            pieces = chunk_document(
+                text, source_type=document.source_type, config=self._chunking
+            )
             if not pieces:
                 self._documents.update_status(
                     document_id=document_id,
@@ -78,15 +81,29 @@ class ProcessDocumentChunksService(ProcessDocumentChunksUseCase):
                 return 0
 
             self._chunks.delete_by_document(document_id=document_id)
+            if document.chunk_count:
+                # Reprocessing: the new run may produce fewer passages.
+                asyncio.run(
+                    self._vector_store.delete_by_document_id(
+                        document_id=str(document.id), org_id=str(document.org_id)
+                    )
+                )
             chunks = [
                 DocumentChunk(
                     id=uuid4(),
                     org_id=document.org_id,
                     document_id=document.id,
                     chunk_index=i,
-                    content=piece,
-                    content_hash=hashlib.sha256(piece.encode("utf-8")).hexdigest(),
+                    content=piece.content,
+                    content_hash=hashlib.sha256(
+                        piece.content.encode("utf-8")
+                    ).hexdigest(),
+                    embedding_id=vector_id(document.id, i),
                     metadata={"source_type": document.source_type},
+                    citation_page_start=piece.page,
+                    citation_page_end=piece.page,
+                    citation_line_start=piece.line_start,
+                    citation_line_end=piece.line_end,
                 )
                 for i, piece in enumerate(pieces)
             ]
@@ -97,13 +114,19 @@ class ProcessDocumentChunksService(ProcessDocumentChunksUseCase):
 
             vectors = [
                 {
-                    "id": f"doc_{document.id}_{c.chunk_index}",
+                    "id": vector_id(document.id, c.chunk_index),
                     "values": emb,
                     "metadata": {
-                        "document_id": str(document.id),
-                        "chunk_index": c.chunk_index,
-                        "text": c.content,
                         "org_id": str(document.org_id),
+                        "text": c.content,
+                        **passage_metadata(
+                            document_id=document.id,
+                            file_name=document.title,
+                            chunk_index=c.chunk_index,
+                            page_number=c.citation_page_start,
+                            line_from=c.citation_line_start,
+                            line_to=c.citation_line_end,
+                        ),
                     },
                 }
                 for c, emb in zip(chunks, embeddings)
@@ -116,7 +139,7 @@ class ProcessDocumentChunksService(ProcessDocumentChunksUseCase):
                 )
             )
 
-            token_count = sum(estimate_token_count(p) for p in pieces)
+            token_count = sum(estimate_token_count(p.content) for p in pieces)
             self._documents.update_status(
                 document_id=document_id,
                 status=DocumentStatus.READY.value,

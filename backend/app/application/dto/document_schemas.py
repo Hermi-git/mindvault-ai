@@ -35,6 +35,10 @@ class DocumentChunkResponse(BaseModel):
     content: str
     content_hash: str
     token_count_estimate: int
+    page_start: int | None = None
+    page_end: int | None = None
+    line_start: int | None = None
+    line_end: int | None = None
 
 
 class DocumentChunksResponse(BaseModel):

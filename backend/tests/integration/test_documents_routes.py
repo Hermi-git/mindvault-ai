@@ -92,6 +92,10 @@ def test_list_chunks(authed_client, test_org_id, monkeypatch) -> None:
             self.chunk_index = 0
             self.content = "chunk text"
             self.content_hash = "hash"
+            self.citation_page_start = 4
+            self.citation_page_end = 4
+            self.citation_line_start = 14
+            self.citation_line_end = 17
 
     chunk_repo.chunks = [Chunk()]
     monkeypatch.setattr(f"{ROUTES}.get_document_repository", lambda: doc_repo)
