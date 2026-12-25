@@ -26,10 +26,10 @@ The application is designed as a decoupled frontend and backend system focused o
 
 ## Tech Stack
 
-- Frontend: Next.js 14+, TypeScript, Tailwind CSS, shadcn/ui, Vercel AI SDK
+- Frontend: Next.js 16, TypeScript, Tailwind CSS, shadcn/ui
 - Backend: FastAPI, Celery, Redis
 - Database: PostgreSQL, Pinecone
-- AI: OpenAI API for chat and embeddings
+- AI: Gemini (`google-genai`) and OpenAI (`openai`) for answers, a local model for embeddings
 - Infrastructure: Docker, AWS S3 or compatible object storage
 
 ## Key Features
@@ -38,7 +38,12 @@ The application is designed as a decoupled frontend and backend system focused o
 - Streaming RAG responses for low-latency UX
 - Background document ingestion with Celery and Redis
 - Smart chunking to preserve semantic context
-- Source citations in AI responses
+- Source citations in AI responses, with the file, page and lines where the format has them
+- Questions limited to chosen files (`@` in the question box), answered in brief, in detail or as steps
+- One-click comparison of two documents: where they agree and where they differ
+- A choice of Gemini and OpenAI models for each question, on the workspace's key or a person's own
+- A map of the topics documents share, and a notebook of saved answers
+- Command palette (`Ctrl+K` or `⌘K`) and keyboard shortcuts (`?`)
 - JWT-based authentication
 
 ## Why This Architecture
@@ -59,10 +64,11 @@ Using a single vector index with metadata filtering is more scalable than creati
 
 ### Prerequisites
 
-- Node.js 18+
-- Python 3.10+
+- Node.js 20.9+
+- Python 3.11+
 - Docker for local Redis and PostgreSQL
-- OpenAI API key
+- A Gemini or OpenAI API key (or let people add their own in the app)
+- Pinecone API key
 
 ### Backend Setup
 
@@ -70,9 +76,16 @@ Using a single vector index with metadata filtering is more scalable than creati
 cd backend
 python -m venv venv
 venv\Scripts\activate
-pip install -r requirements.txt
+pip install -e .
 copy .env.example .env
-uvicorn main:app --reload
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+Uploaded documents are read by a separate worker. Run it in a second terminal:
+
+```bash
+celery -A app.infrastructure.celery_app worker -Q default,email
 ```
 
 ### Frontend Setup
@@ -89,7 +102,9 @@ npm run dev
 ### Backend
 
 - `DATABASE_URL`
-- `OPENAI_API_KEY`
+- `GEMINI_API_KEY` and `OPENAI_API_KEY` (both optional: people can add their own key in the app)
+- `GEMINI_MODEL` and `OPENAI_MODEL`: the models offered on those keys, separated by commas. The first is the default, and Gemini goes first when both keys are set
+- `KEY_ENCRYPTION_SECRET`: encrypts the keys people add. `JWT_SECRET` is used when it is empty; changing it means everyone has to add their key again
 - `PINECONE_API_KEY`
 - `PINECONE_ENVIRONMENT`
 - `REDIS_URL`
@@ -97,14 +112,15 @@ npm run dev
 ### Frontend
 
 - `NEXT_PUBLIC_API_URL`
-- `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
+- `NEXT_PUBLIC_SALES_EMAIL` (optional, shows a contact button on the Enterprise plan)
 
 ## Security
 
 MindVault AI is designed with standard SaaS security practices in mind:
 
-- Data encryption at rest
-- Secure JWT handling with HTTP-only cookies
+- Short-lived JWT access tokens with single-use refresh tokens
+- Optional two-step sign-in (TOTP)
+- People's own model keys are encrypted in the database and never sent back to the browser
 - Strict CORS policies
 - Tenant-aware vector filtering
 

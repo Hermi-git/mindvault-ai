@@ -15,7 +15,7 @@ graph TD
     subgraph "Retrieval Pipeline (RAG)"
         FastAPI --> VectorDB
         VectorDB --> Context[Context Retrieval]
-        Context --> OpenAI_LLM[GPT-4o]
+        Context --> OpenAI_LLM[Gemini or OpenAI model]
         OpenAI_LLM --> FastAPI
     end
     
