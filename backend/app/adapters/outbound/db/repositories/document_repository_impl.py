@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from app.adapters.outbound.db.celery_worker_db import worker_session
 from app.adapters.outbound.db.sqlalchemy_models import DocumentChunkORM, DocumentORM
@@ -17,6 +18,7 @@ from app.domain.ports.outbound.document_repository import (
     DocumentRepository,
     SyncDocumentRepository,
 )
+from app.domain.services.topic_map import MapDocument
 
 
 def _document_orm_to_entity(row: DocumentORM) -> Document:
@@ -254,6 +256,34 @@ class ChunkRepositoryImpl(ChunkRepository):
 
     def __init__(self, *, session_factory) -> None:
         self._session_factory = session_factory
+
+    async def list_texts_by_org(
+        self, *, org_id: UUID, max_documents: int, max_characters: int
+    ) -> list[MapDocument]:
+        """The opening text of the newest ready documents that have any."""
+        in_order = aggregate_order_by(
+            DocumentChunkORM.content, DocumentChunkORM.chunk_index
+        )
+        text = func.array_to_string(func.array_agg(in_order), "\n")
+        async with self._session_factory() as session:
+            rows = await session.execute(
+                select(DocumentORM, func.left(text, max_characters))
+                .join(DocumentChunkORM, DocumentChunkORM.document_id == DocumentORM.id)
+                .where(DocumentORM.org_id == org_id, DocumentORM.status == "ready")
+                .group_by(DocumentORM.id)
+                .order_by(DocumentORM.created_at.desc())
+                .limit(max_documents)
+            )
+            return [
+                MapDocument(
+                    id=str(document.id),
+                    title=document.title,
+                    source_type=document.source_type,
+                    chunk_count=document.chunk_count,
+                    text=content,
+                )
+                for document, content in rows
+            ]
 
     async def add_many(self, chunks: list[DocumentChunk]) -> None:
         if not chunks:

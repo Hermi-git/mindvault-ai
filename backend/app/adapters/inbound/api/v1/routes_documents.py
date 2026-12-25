@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import mimetypes
 from uuid import UUID
@@ -21,6 +22,7 @@ from app.application.dto.document_schemas import (
     DocumentChunksResponse,
     DocumentListResponse,
     DocumentResponse,
+    TopicMapResponse,
 )
 from app.domain.entities.document import Document
 from app.domain.exceptions import (
@@ -30,6 +32,7 @@ from app.domain.exceptions import (
 )
 from app.domain.ports.inbound.ingestion_use_case import IngestDocumentCommand
 from app.domain.services.chunking_policy import estimate_token_count
+from app.domain.services.topic_map import build_topic_map
 from app.infrastructure.config import settings
 from app.infrastructure.di.providers import (
     get_chunk_repository,
@@ -231,6 +234,24 @@ async def list_documents(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get(
+    "/map",
+    response_model=TopicMapResponse,
+    summary="How the documents of the active org relate, by shared topics",
+)
+async def get_topic_map(claims: dict = Depends(get_current_claims)):
+    org_id_str = claims.get("org_id")
+    if not org_id_str:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="No active organization"
+        )
+    documents = await get_chunk_repository().list_texts_by_org(
+        org_id=UUID(org_id_str), max_documents=60, max_characters=40_000
+    )
+    # Counting words is CPU work: keep it off the event loop.
+    return await asyncio.to_thread(build_topic_map, documents)
 
 
 @router.get(

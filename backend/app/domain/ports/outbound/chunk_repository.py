@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from uuid import UUID
 
 from app.domain.entities.document_chunk import DocumentChunk
+from app.domain.services.topic_map import MapDocument
 
 
 class ChunkRepository(ABC):
@@ -17,6 +18,11 @@ class ChunkRepository(ABC):
 
     @abstractmethod
     async def count_by_org(self, org_id: str) -> int: ...
+
+    @abstractmethod
+    async def list_texts_by_org(
+        self, *, org_id: UUID, max_documents: int, max_characters: int
+    ) -> list[MapDocument]: ...
 
 
 class SyncChunkRepository(ABC):

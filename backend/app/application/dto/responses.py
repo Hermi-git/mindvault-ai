@@ -84,6 +84,19 @@ class UsageResponse(BaseModel):
     total_events: int
 
 
+class ActivityDay(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    date: str
+    questions: int
+    uploads: int
+    tokens: int
+
+
+class ActivityResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[ActivityDay]
+
+
 class MembersListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     items: list[dict]
