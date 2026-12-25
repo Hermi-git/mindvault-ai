@@ -5,10 +5,13 @@ from typing import AsyncGenerator
 
 
 class LLMPort(ABC):
+    """One model provider, opened with one key. Failures raise ``LLMError``."""
+
     @abstractmethod
     def generate_response_stream(
-        self,
-        *,
-        messages: list[dict[str, str]],
-        temperature: float = 0.7,
+        self, *, messages: list[dict[str, str]]
     ) -> AsyncGenerator[str, None]: ...
+
+    @abstractmethod
+    async def list_models(self) -> list[str]:
+        """Ids of the models that can write answers with this key, best first."""

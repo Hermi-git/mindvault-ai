@@ -81,6 +81,16 @@ class ChatRequest(BaseModel):
     message: StrictStr = Field(..., min_length=1, max_length=10000)
 
 
+class SaveModelKeyRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        str_strip_whitespace=True,
+        hide_input_in_errors=True,
+    )
+    api_key: StrictStr = Field(..., pattern=r"^[\x21-\x7e]{16,400}$", repr=False)
+
+
 class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     query: StrictStr = Field(..., min_length=1, max_length=10000)

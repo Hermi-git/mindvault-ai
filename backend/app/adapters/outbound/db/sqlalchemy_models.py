@@ -380,3 +380,21 @@ class UsageLogORM(Base):
     )
 
     __table_args__ = (Index("ix_usage_logs_org_created", "org_id", "created_at"),)
+
+
+class ModelKeyORM(Base):
+    """A person's own key for a model provider, encrypted."""
+
+    __tablename__ = "model_keys"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    encrypted_key: Mapped[str] = mapped_column(Text, nullable=False)
+    last_four: Mapped[str] = mapped_column(String(4), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

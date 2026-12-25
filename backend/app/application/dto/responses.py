@@ -140,3 +140,18 @@ class CreateSessionresponse(BaseModel):
     title: str | None = None
     created_at: str
     last_message_at: str
+
+
+class ModelProviderItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str
+    name: str
+    # The first one is the default.
+    models: list[str]
+    key_last_four: str | None = None
+    problem: str | None = None
+
+
+class ModelsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    providers: list[ModelProviderItem]

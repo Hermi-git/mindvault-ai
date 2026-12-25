@@ -11,6 +11,7 @@ from app.adapters.inbound.api.v1 import (
     routes_auth,
     routes_chat,
     routes_documents,
+    routes_models,
     routes_search,
     routes_usage,
 )
@@ -46,6 +47,7 @@ app.add_middleware(
 app.include_router(routes_auth.router, prefix="/api/v1")
 app.include_router(routes_documents.router, prefix="/api/v1")
 app.include_router(routes_chat.router, prefix="/api/v1")
+app.include_router(routes_models.router, prefix="/api/v1")
 app.include_router(routes_search.router, prefix="/api/v1")
 app.include_router(routes_usage.router, prefix="/api/v1")
 

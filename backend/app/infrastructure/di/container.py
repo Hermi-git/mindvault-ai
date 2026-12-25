@@ -20,6 +20,7 @@ class Container:
     )
     get_embedder = staticmethod(providers.get_embedder)
     get_vector_store = staticmethod(providers.get_vector_store)
+    get_model_service = staticmethod(providers.get_model_service)
     get_chat_service = staticmethod(providers.get_chat_service)
     get_semantic_search_service = staticmethod(providers.get_semantic_search_service)
     get_usage_service = staticmethod(providers.get_usage_service)
