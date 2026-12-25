@@ -1,149 +1,159 @@
 'use client';
 
-import { useState } from 'react';
-import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useAuth, useLogin } from '@/hooks/useAuth';
-import { useAuthStore } from '@/stores/authStore';
-import { loginSchema, type LoginInput } from '@/lib/validation/login-schema';
+import { useMutation } from '@tanstack/react-query';
 import Link from 'next/link';
-import { cn } from '@/lib/utils';
-import { Eye, EyeOff } from 'lucide-react';
-import { ErrorMessage } from '@/components/shared/ErrorMessage';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { Button } from '@/components/ui/button';
+import { ErrorNotice } from '@/components/ui/feedback';
+import { Field, PasswordField } from '@/components/ui/field';
+import { safeNext, useAuth, useSession } from '@/hooks/useAuth';
+import { loginSchema, type LoginInput } from '@/lib/validation/login-schema';
+import { authApi, errorMessage, type MfaChallenge } from '@/services/api';
 
 export function LoginForm() {
-  const loginMutation = useLogin();
-  const { mutate: login, isPending } = loginMutation;
-  const { error } = useAuth();  // Use store error, not mutation error
-  const clearError = useAuthStore((state) => state.setError);  // Get function directly
-  const [showPassword, setShowPassword] = useState(false);
-  const [dismissedError, setDismissedError] = useState(false);
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<LoginInput>({
-    resolver: zodResolver(loginSchema),
+  const router = useRouter();
+  const next = safeNext(useSearchParams().get('next'));
+  const { status } = useAuth();
+  const { enter } = useSession();
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
+  const form = useForm<LoginInput>({ resolver: zodResolver(loginSchema) });
+  const { errors } = form.formState;
+
+  const login = useMutation({
+    mutationFn: async ({ org_slug, ...credentials }: LoginInput) => {
+      const result = await authApi.login({
+        ...credentials,
+        ...(org_slug?.trim() ? { org_slug: org_slug.trim() } : {}),
+      });
+      if ('mfa_attempt_token' in result) setChallenge(result);
+      else await enter(result, next);
+    },
   });
 
-  const onSubmit = (data: LoginInput) => {
-    // Clear previous error when attempting new submission
-    clearError(null);
-    setDismissedError(false);
-    login(data);
-  };
+  useEffect(() => {
+    if (status === 'signed-in') router.replace(next);
+  }, [status, next, router]);
+
+  if (challenge) {
+    return (
+      <CodeForm
+        challenge={challenge}
+        next={next}
+        onBack={() => {
+          setChallenge(null);
+          form.resetField('password');
+        }}
+      />
+    );
+  }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-      {/* Email Field */}
-      <div>
-        <label htmlFor="email" className="block text-sm font-medium text-slate-300 mb-2">
-          Email
-        </label>
-        <input
-          {...register('email')}
-          type="email"
-          placeholder="you@example.com"
-          className={cn(
-            'w-full px-4 py-2 rounded-lg',
-            'bg-slate-900/50 border border-slate-700/50',
-            'text-white placeholder:text-slate-500',
-            'focus:outline-none focus:border-cyan-400/50 focus:ring-1 focus:ring-cyan-400/50',
-            'transition-colors duration-200',
-            errors.email && 'border-red-500/50'
-          )}
-        />
-        {errors.email && (
-          <p className="text-red-400 text-sm mt-1">{errors.email.message}</p>
-        )}
-      </div>
-
-      {/* Password Field */}
-      <div>
-        <label htmlFor="password" className="block text-sm font-medium text-slate-300 mb-2">
-          Password
-        </label>
-        <div className="relative">
-          <input
-            {...register('password')}
-            type={showPassword ? 'text' : 'password'}
-            placeholder="••••••••"
-            className={cn(
-              'w-full px-4 py-2 rounded-lg',
-              'bg-slate-900/50 border border-slate-700/50',
-              'text-white placeholder:text-slate-500',
-              'focus:outline-none focus:border-cyan-400/50 focus:ring-1 focus:ring-cyan-400/50',
-              'transition-colors duration-200',
-              'pr-12',
-              errors.password && 'border-red-500/50'
-            )}
-          />
-          <button
-            type="button"
-            onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-300 transition-colors"
-          >
-            {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-          </button>
-        </div>
-        {errors.password && (
-          <p className="text-red-400 text-sm mt-1">{errors.password.message}</p>
-        )}
-      </div>
-
-      {/* Organization Slug (Optional) */}
-      <div>
-        <label htmlFor="org_slug" className="block text-sm font-medium text-slate-300 mb-2">
-          Organization (Optional)
-        </label>
-        <input
-          {...register('org_slug')}
-          type="text"
-          placeholder="organization-name"
-          className={cn(
-            'w-full px-4 py-2 rounded-lg',
-            'bg-slate-900/50 border border-slate-700/50',
-            'text-white placeholder:text-slate-500',
-            'focus:outline-none focus:border-cyan-400/50 focus:ring-1 focus:ring-cyan-400/50',
-            'transition-colors duration-200'
-          )}
-        />
-      </div>
-
-      {/* Error Message */}
-      {error && !dismissedError && (
-        <ErrorMessage
-          message={error}
-          type="error"
-          dismissible={true}
-          onDismiss={() => {
-            setDismissedError(true);
-            clearError(null);
-          }}
-        />
-      )}
-
-      {/* Submit Button */}
-      <button
-        type="submit"
-        disabled={isPending}
-        className={cn(
-          'w-full px-4 py-2 rounded-lg font-semibold',
-          'bg-gradient-to-r from-indigo-600 to-cyan-400',
-          'text-white hover:shadow-lg hover:shadow-indigo-500/50',
-          'transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed'
-        )}
+    <>
+      <h1 className="text-4xl">Sign in</h1>
+      <form
+        noValidate
+        className="flex flex-col gap-5"
+        onSubmit={form.handleSubmit((input) => login.mutate(input))}
       >
-        {isPending ? 'Signing in...' : 'Sign In'}
-      </button>
-
-      {/* Sign Up Link */}
-      <p className="text-center text-slate-400 text-sm mt-8">
-        Don't have an account?{' '}
-        <Link href="/register" className="text-cyan-400 hover:text-cyan-300 font-medium">
-          Sign up
+        <Field
+          label="Email"
+          type="email"
+          autoComplete="username"
+          error={errors.email?.message}
+          {...form.register('email')}
+        />
+        <PasswordField
+          label="Password"
+          autoComplete="current-password"
+          error={errors.password?.message}
+          {...form.register('password')}
+        />
+        <details>
+          <summary className="min-h-8 text-[15px] underline underline-offset-4">
+            Sign in to a particular organisation
+          </summary>
+          <Field
+            className="mt-3"
+            label="Organisation address"
+            hint="For example harbour-pine"
+            autoCapitalize="none"
+            {...form.register('org_slug')}
+          />
+        </details>
+        {login.isError && <ErrorNotice message={errorMessage(login.error)} />}
+        <Button type="submit" size="lg" disabled={login.isPending}>
+          {login.isPending ? 'Signing in…' : 'Sign in'}
+        </Button>
+      </form>
+      <p>
+        New here?{' '}
+        <Link href="/register" className="underline underline-offset-4">
+          Create a workspace
         </Link>
       </p>
-    </form>
+    </>
+  );
+}
+
+function CodeForm({
+  challenge,
+  next,
+  onBack,
+}: {
+  challenge: MfaChallenge;
+  next: string;
+  onBack: () => void;
+}) {
+  const { enter } = useSession();
+  const [code, setCode] = useState('');
+  const verify = useMutation({
+    mutationFn: async () => {
+      const tokens = await authApi.verifyMfa({
+        mfa_attempt_token: challenge.mfa_attempt_token,
+        code,
+      });
+      await enter(tokens, next);
+    },
+  });
+
+  return (
+    <>
+      <div className="flex flex-col gap-3">
+        <h1 className="text-4xl">Enter your code</h1>
+        <p className="text-muted-foreground">
+          Open your authenticator app and type the 6-digit code for MindVault.
+        </p>
+      </div>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          verify.mutate();
+        }}
+      >
+        <Field
+          label="Code"
+          autoFocus
+          required
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="[0-9]{6}"
+          title="The 6 digits shown in your app"
+          maxLength={6}
+          value={code}
+          onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+        />
+        {verify.isError && <ErrorNotice message={errorMessage(verify.error)} />}
+        <Button type="submit" size="lg" disabled={verify.isPending}>
+          {verify.isPending ? 'Checking…' : 'Continue'}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onBack}>
+          Use another account
+        </Button>
+      </form>
+    </>
   );
 }

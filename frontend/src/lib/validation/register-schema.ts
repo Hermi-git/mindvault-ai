@@ -1,38 +1,24 @@
-/**
- * Register form validation schema
- * Based on backend /api/v1/auth/register requirements
- */
-
+/** Rules for new accounts. The server asks for 8 to 128 characters. */
 import { z } from 'zod';
 
-export const registerSchema = z
-  .object({
-    email: z
-      .string()
-      .min(1, 'Email is required')
-      .email('Please enter a valid email address'),
-    full_name: z
-      .string()
-      .min(1, 'Full name is required')
-      .min(2, 'Name must be at least 2 characters'),
-    organization_name: z
-      .string()
-      .min(1, 'Organization name is required')
-      .min(2, 'Organization name must be at least 2 characters'),
-    password: z
-      .string()
-      .min(1, 'Password is required')
-      .min(8, 'Password must be at least 8 characters')
-      .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
-      .regex(/[0-9]/, 'Password must contain at least one number')
-      .regex(/[^A-Za-z0-9]/, 'Password must contain at least one special character'),
-    confirmPassword: z
-      .string()
-      .min(1, 'Please confirm your password'),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: 'Passwords do not match',
-    path: ['confirmPassword'],
-  });
+export const newPassword = z
+  .string()
+  .min(8, 'Use at least 8 characters')
+  .max(128, 'Use at most 128 characters')
+  .regex(/[A-Z]/, 'Add a capital letter')
+  .regex(/[0-9]/, 'Add a number')
+  .regex(/[^A-Za-z0-9]/, 'Add a symbol');
+
+const fullName = z.string().trim().min(2, 'Enter your name');
+
+export const registerSchema = z.object({
+  organization_name: z.string().trim().min(2, 'Enter your organisation’s name'),
+  full_name: fullName,
+  email: z.string().trim().email('Enter a valid email address'),
+  password: newPassword,
+});
+
+export const joinSchema = z.object({ full_name: fullName, password: newPassword });
 
 export type RegisterInput = z.infer<typeof registerSchema>;
+export type JoinInput = z.infer<typeof joinSchema>;
