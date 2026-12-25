@@ -1,156 +1,97 @@
-import axios, {
-  AxiosInstance,
-  AxiosRequestConfig,
-  AxiosResponse,
-  InternalAxiosRequestConfig,
-} from 'axios';
+import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { TokenStorage } from '@/lib/auth/storage';
-import { isTokenExpired } from '@/lib/auth/jwt-utils';
 
-/**
- * API Client - Centralized Axios configuration for MindVault AI
- * Handles JWT token injection and automatic refresh on 401
- */
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
+/** Endpoints where a 401 means "wrong credentials", not "expired session". */
+const PUBLIC_AUTH = ['/auth/login', '/auth/register', '/auth/mfa/verify'];
 
-let isRefreshing = false;
-let failedQueue: Array<{
-  resolve: (value: any) => void;
-  reject: (reason?: any) => void;
-}> = [];
+export const apiClient = axios.create({ baseURL: API_URL, timeout: 30_000 });
 
-const processQueue = (error: any, token: string | null = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
-  });
-  failedQueue = [];
-};
-
-export const apiClient: AxiosInstance = axios.create({
-  baseURL: API_URL,
-  timeout: 30000,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+apiClient.interceptors.request.use((config) => {
+  const token = TokenStorage.getAccessToken();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
 });
 
-/**
- * Request Interceptor
- * Adds JWT token to Authorization header
- */
-apiClient.interceptors.request.use(
-  (config: InternalAxiosRequestConfig) => {
-    const token = TokenStorage.getAccessToken();
-    
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    
-    config.headers['X-Requested-With'] = 'XMLHttpRequest';
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
+let refreshing: Promise<string> | null = null;
 
 /**
- * Response Interceptor
- * Handles token refresh on 401, and other error cases
+ * Swap the refresh token for a new pair. Refresh tokens work once, and reusing
+ * one signs the person out everywhere, so requests in this tab share one call
+ * and a browser lock keeps other tabs from spending the same token.
  */
-apiClient.interceptors.response.use(
-  (response: AxiosResponse) => {
-    return response;
-  },
-  async (error) => {
-    const originalRequest = error.config;
+export function refreshAccessToken(staleToken: string | null): Promise<string> {
+  refreshing ??= withLock(async () => {
+    const current = TokenStorage.getAccessToken();
+    if (current && current !== staleToken) return current;
 
-    // Don't retry auth endpoints themselves
-    const isAuthEndpoint = originalRequest?.url?.includes('/auth/login') ||
-                          originalRequest?.url?.includes('/auth/register') ||
-                          originalRequest?.url?.includes('/auth/refresh') ||
-                          originalRequest?.url?.includes('/auth/logout');
+    const refreshToken = TokenStorage.getRefreshToken();
+    if (!refreshToken) throw new Error('Signed out');
+    const { data } = await axios.post(`${API_URL}/auth/refresh`, {
+      refresh_token: refreshToken,
+    });
+    TokenStorage.setTokens(data.access_token, data.refresh_token);
+    return data.access_token as string;
+  }).finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
 
-    // Check if it's a CORS error
-    const isCorsError = error.message === 'Network Error' && !error.response;
+async function withLock(task: () => Promise<string>): Promise<string> {
+  // Browsers only offer locks on https and localhost.
+  if (!navigator.locks) return task();
+  return await navigator.locks.request('mindvault-refresh', task);
+}
 
-    // 401 Unauthorized - try to refresh token
-    if (error.response?.status === 401 && !isAuthEndpoint && !originalRequest._retry) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return apiClient(originalRequest);
-          })
-          .catch((err) => {
-            TokenStorage.clearTokens();
-            return Promise.reject(err);
-          });
-      }
+/** Forget the session and return to sign-in, keeping the current page. */
+export function endSession() {
+  TokenStorage.clearTokens();
+  const { pathname, search } = window.location;
+  if (/^\/(login|register|invitations)(\/|$)/.test(pathname)) return;
+  const here = pathname + search;
+  window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+}
 
-      isRefreshing = true;
-      originalRequest._retry = true;
+type RetriableConfig = InternalAxiosRequestConfig & { retried?: boolean };
 
-      try {
-        const refreshToken = TokenStorage.getRefreshToken();
-        if (!refreshToken) {
-          throw new Error('No refresh token available');
-        }
+apiClient.interceptors.response.use(undefined, async (error: AxiosError) => {
+  const request = error.config as RetriableConfig | undefined;
+  const expired =
+    error.response?.status === 401 &&
+    request &&
+    !request.retried &&
+    !PUBLIC_AUTH.some((path) => request.url?.startsWith(path));
+  if (!expired) throw error;
 
-        const response = await axios.post(`${API_URL}/auth/refresh`, {
-          refresh_token: refreshToken,
-        });
-
-        const { access_token, refresh_token } = response.data;
-        TokenStorage.setTokens(access_token, refresh_token);
-
-        originalRequest.headers.Authorization = `Bearer ${access_token}`;
-        processQueue(null, access_token);
-
-        return apiClient(originalRequest);
-      } catch (refreshError) {
-        processQueue(refreshError, null);
-        TokenStorage.clearTokens();
-        
-        // Redirect to login if we're in the browser
-        if (typeof window !== 'undefined') {
-          window.location.href = '/login';
-        }
-        
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
-      }
-    }
-
-    // CORS error handling
-    if (isCorsError) {
-      const corsError = new Error(
-        'Backend server is not accessible. Please ensure the API server is running at http://localhost:8000'
-      );
-      corsError.name = 'CORS_ERROR';
-      return Promise.reject(corsError);
-    }
-
-    // 403 Forbidden
-    if (error.response?.status === 403) {
-      console.error('Access forbidden:', error.response.data);
-    }
-
-    // 500+ Server errors
-    if (error.response?.status >= 500) {
-      console.error('Server error:', error.response.data);
-    }
-
-    return Promise.reject(error);
+  request.retried = true;
+  const sent = String(request.headers.Authorization ?? '').replace('Bearer ', '');
+  try {
+    await refreshAccessToken(sent || null);
+  } catch (refreshError) {
+    // Only a rejected token ends the session; a dropped connection does not.
+    const rejected = !axios.isAxiosError(refreshError) || refreshError.response?.status === 401;
+    if (rejected) endSession();
+    throw error;
   }
-);
+  return apiClient(request);
+});
 
-export default apiClient;
+/** A sentence for the person, from whatever went wrong. */
+export function errorMessage(error: unknown): string {
+  if (!axios.isAxiosError(error)) {
+    return error instanceof Error ? error.message : 'Something went wrong. Try again.';
+  }
+  if (!error.response) {
+    return 'MindVault can’t be reached. Check your connection and try again.';
+  }
+  const { status, data } = error.response;
+  if (status === 413) return 'That file is larger than 25 MB.';
+  if (status === 415) return 'That file type isn’t supported. Use PDF, Word, Markdown or text.';
+  if (status === 429) return 'Too many requests just now. Wait a minute and try again.';
+  if (status >= 500) return 'MindVault had a problem. Try again in a moment.';
+  return typeof data?.detail === 'string'
+    ? data.detail
+    : 'Check what you entered and try again.';
+}

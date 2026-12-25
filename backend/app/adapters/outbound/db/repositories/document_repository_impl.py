@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from app.adapters.outbound.db.celery_worker_db import worker_session
 from app.adapters.outbound.db.sqlalchemy_models import DocumentChunkORM, DocumentORM
@@ -17,6 +18,7 @@ from app.domain.ports.outbound.document_repository import (
     DocumentRepository,
     SyncDocumentRepository,
 )
+from app.domain.services.topic_map import MapDocument
 
 
 def _document_orm_to_entity(row: DocumentORM) -> Document:
@@ -89,11 +91,16 @@ class DocumentRepositoryImpl(DocumentRepository):
         page: int = 1,
         page_size: int = 20,
         status: str | None = None,
+        title: str | None = None,
     ) -> tuple[list[Document], int]:
         async with self._session_factory() as session:
             base_stmt = select(DocumentORM).where(DocumentORM.org_id == org_id)
             if status:
                 base_stmt = base_stmt.where(DocumentORM.status == status)
+            if title:
+                base_stmt = base_stmt.where(
+                    DocumentORM.title.icontains(title, autoescape=True)
+                )
             offset = max(0, (page - 1) * page_size)
             rows = (
                 (
@@ -106,13 +113,7 @@ class DocumentRepositoryImpl(DocumentRepository):
                 .scalars()
                 .all()
             )
-            count_stmt = (
-                select(func.count())
-                .select_from(DocumentORM)
-                .where(DocumentORM.org_id == org_id)
-            )
-            if status:
-                count_stmt = count_stmt.where(DocumentORM.status == status)
+            count_stmt = select(func.count()).select_from(base_stmt.subquery())
             total = (await session.execute(count_stmt)).scalar_one()
         return [_document_orm_to_entity(r) for r in rows], int(total)
 
@@ -159,10 +160,10 @@ class DocumentRepositoryImpl(DocumentRepository):
     ) -> None:
         values: dict[str, object] = {
             "status": status,
+            # Always written, so a successful retry clears the old error.
+            "error_message": error_message,
             "updated_at": datetime.now(timezone.utc),
         }
-        if error_message is not None:
-            values["error_message"] = error_message
         if chunk_count is not None:
             values["chunk_count"] = chunk_count
         if token_count is not None:
@@ -195,10 +196,10 @@ class SyncDocumentRepositoryImpl(SyncDocumentRepository):
     ) -> None:
         values: dict[str, object] = {
             "status": status,
+            # Always written, so a successful retry clears the old error.
+            "error_message": error_message,
             "updated_at": datetime.now(timezone.utc),
         }
-        if error_message is not None:
-            values["error_message"] = error_message
         if chunk_count is not None:
             values["chunk_count"] = chunk_count
         if token_count is not None:
@@ -255,6 +256,34 @@ class ChunkRepositoryImpl(ChunkRepository):
 
     def __init__(self, *, session_factory) -> None:
         self._session_factory = session_factory
+
+    async def list_texts_by_org(
+        self, *, org_id: UUID, max_documents: int, max_characters: int
+    ) -> list[MapDocument]:
+        """The opening text of the newest ready documents that have any."""
+        in_order = aggregate_order_by(
+            DocumentChunkORM.content, DocumentChunkORM.chunk_index
+        )
+        text = func.array_to_string(func.array_agg(in_order), "\n")
+        async with self._session_factory() as session:
+            rows = await session.execute(
+                select(DocumentORM, func.left(text, max_characters))
+                .join(DocumentChunkORM, DocumentChunkORM.document_id == DocumentORM.id)
+                .where(DocumentORM.org_id == org_id, DocumentORM.status == "ready")
+                .group_by(DocumentORM.id)
+                .order_by(DocumentORM.created_at.desc())
+                .limit(max_documents)
+            )
+            return [
+                MapDocument(
+                    id=str(document.id),
+                    title=document.title,
+                    source_type=document.source_type,
+                    chunk_count=document.chunk_count,
+                    text=content,
+                )
+                for document, content in rows
+            ]
 
     async def add_many(self, chunks: list[DocumentChunk]) -> None:
         if not chunks:

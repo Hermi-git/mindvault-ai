@@ -56,3 +56,18 @@ def test_delete_missing_document_returns_404(authed_client, monkeypatch) -> None
         headers={"Authorization": "Bearer x"},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("role", ["member", "viewer"])
+def test_only_owners_and_admins_can_delete_or_reprocess(
+    authed_client, auth_claims, test_org_id, monkeypatch, role
+) -> None:
+    doc = make_document(org_id=test_org_id)
+    repo = FakeDocumentRepo(documents={doc.id: doc})
+    monkeypatch.setattr(f"{ROUTES}.get_document_repository", lambda: repo)
+    auth_claims["role"] = role
+    assert authed_client.delete(f"/api/v1/documents/{doc.id}").status_code == 403
+    url = f"/api/v1/documents/{doc.id}/reprocess"
+    assert authed_client.post(url).status_code == 403
+    assert doc.id in repo.documents

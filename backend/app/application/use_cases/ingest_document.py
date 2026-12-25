@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import logging
 import re
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.domain.entities.document import Document, DocumentStatus
 from app.domain.exceptions import (
@@ -77,6 +77,8 @@ class IngestDocumentService(IngestDocumentUseCase):
                 checksum,
                 existing.id,
             )
+            if existing.status == DocumentStatus.FAILED:
+                return await self._start_processing(existing)
             return existing
         await asyncio.to_thread(
             self._storage.put_object,
@@ -104,20 +106,42 @@ class IngestDocumentService(IngestDocumentUseCase):
             },
         )
         await self._documents.save(document)
+        return await self._enqueue(document)
 
+    async def reprocess(self, *, document_id: UUID, org_id: UUID) -> Document | None:
+        """Read a stored document again. Returns None if it is not in the org."""
+        document = await self._documents.get_by_id(
+            document_id=document_id, org_id=org_id
+        )
+        if document is None:
+            return None
+        if document.status in (DocumentStatus.PENDING, DocumentStatus.PROCESSING):
+            return document
+        return await self._start_processing(document)
+
+    async def _start_processing(self, document: Document) -> Document:
+        await self._documents.update_status(
+            document_id=document.id,
+            status=DocumentStatus.PENDING.value,
+            error_message=None,
+        )
+        document.status = DocumentStatus.PENDING
+        document.error_message = None
+        return await self._enqueue(document)
+
+    async def _enqueue(self, document: Document) -> Document:
         try:
-            self._enqueue_processing(document_id=str(new_document_id))
+            self._enqueue_processing(document_id=str(document.id))
         except Exception:
-
             logger.exception(
-                "Failed to enqueue processing for document %s", new_document_id
+                "Failed to enqueue processing for document %s", document.id
             )
+            message = "Failed to enqueue processing job"
             await self._documents.update_status(
-                document_id=new_document_id,
+                document_id=document.id,
                 status=DocumentStatus.FAILED.value,
-                error_message="Failed to enqueue processing job",
+                error_message=message,
             )
             document.status = DocumentStatus.FAILED
-            document.error_message = "Failed to enqueue processing job"
-
+            document.error_message = message
         return document

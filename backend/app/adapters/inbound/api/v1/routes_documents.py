@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import mimetypes
 from uuid import UUID
@@ -21,6 +22,7 @@ from app.application.dto.document_schemas import (
     DocumentChunksResponse,
     DocumentListResponse,
     DocumentResponse,
+    TopicMapResponse,
 )
 from app.domain.entities.document import Document
 from app.domain.exceptions import (
@@ -30,6 +32,7 @@ from app.domain.exceptions import (
 )
 from app.domain.ports.inbound.ingestion_use_case import IngestDocumentCommand
 from app.domain.services.chunking_policy import estimate_token_count
+from app.domain.services.topic_map import build_topic_map
 from app.infrastructure.config import settings
 from app.infrastructure.di.providers import (
     get_chunk_repository,
@@ -40,6 +43,7 @@ from app.infrastructure.di.providers import (
     get_vector_store,
 )
 from app.infrastructure.security.auth import get_current_claims
+from app.infrastructure.security.permissions import requires_role
 from app.infrastructure.security.rate_limit import rate_limit
 
 logger = logging.getLogger(__name__)
@@ -208,6 +212,7 @@ async def list_documents(
         alias="status",
         pattern="^(pending|processing|ready|failed)$",
     ),
+    title: str | None = Query(default=None, max_length=255),
     claims: dict = Depends(get_current_claims),
 ):
     org_id_str = claims.get("org_id")
@@ -221,6 +226,7 @@ async def list_documents(
         page=page,
         page_size=page_size,
         status=status_filter,
+        title=title.strip() if title else None,
     )
     return DocumentListResponse(
         items=[_to_response(d) for d in items],
@@ -228,6 +234,24 @@ async def list_documents(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get(
+    "/map",
+    response_model=TopicMapResponse,
+    summary="How the documents of the active org relate, by shared topics",
+)
+async def get_topic_map(claims: dict = Depends(get_current_claims)):
+    org_id_str = claims.get("org_id")
+    if not org_id_str:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="No active organization"
+        )
+    documents = await get_chunk_repository().list_texts_by_org(
+        org_id=UUID(org_id_str), max_documents=60, max_characters=40_000
+    )
+    # Counting words is CPU work: keep it off the event loop.
+    return await asyncio.to_thread(build_topic_map, documents)
 
 
 @router.get(
@@ -278,6 +302,10 @@ async def list_document_chunks(
                 content=c.content,
                 content_hash=c.content_hash,
                 token_count_estimate=estimate_token_count(c.content),
+                page_start=c.citation_page_start,
+                page_end=c.citation_page_end,
+                line_start=c.citation_line_start,
+                line_end=c.citation_line_end,
             )
             for c in chunks
         ],
@@ -291,7 +319,7 @@ async def list_document_chunks(
     summary="Delete a document",
 )
 async def delete_document(
-    document_id: UUID, claims: dict = Depends(get_current_claims)
+    document_id: UUID, claims: dict = Depends(requires_role("OWNER", "ADMIN"))
 ):
     """Delete a document everywhere it lives.
 
@@ -335,6 +363,25 @@ async def delete_document(
         logger.exception("Failed to delete stored bytes for document %s", document_id)
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{document_id}/reprocess",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Read a document again, e.g. after a failure",
+)
+async def reprocess_document(
+    document_id: UUID, claims: dict = Depends(requires_role("OWNER", "ADMIN"))
+):
+    document = await get_ingest_document_service().reprocess(
+        document_id=document_id, org_id=UUID(claims["org_id"])
+    )
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
+        )
+    return _to_response(document)
 
 
 @router.get(

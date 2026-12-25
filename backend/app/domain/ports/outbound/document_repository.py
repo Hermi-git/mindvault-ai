@@ -26,6 +26,7 @@ class DocumentRepository(ABC):
         page: int = 1,
         page_size: int = 20,
         status: str | None = None,
+        title: str | None = None,
     ) -> tuple[list[Document], int]: ...
 
     @abstractmethod

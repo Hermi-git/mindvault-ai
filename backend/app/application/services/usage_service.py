@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -61,3 +61,36 @@ class UsageService:
             "total_documents": int(row[1]),
             "total_events": int(row[2]),
         }
+
+    async def get_daily_activity(self, *, org_id: UUID, days: int) -> list[dict]:
+        """One entry per day up to today, including days without any use."""
+        today = datetime.now(timezone.utc).date()
+        first = today - timedelta(days=days - 1)
+        day = func.date(func.timezone("UTC", UsageLogORM.created_at))
+        async with self._session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        day,
+                        func.count().filter(UsageLogORM.event_type == "chat"),
+                        func.count().filter(UsageLogORM.event_type == "upload"),
+                        func.coalesce(func.sum(UsageLogORM.token_count), 0),
+                    )
+                    .where(UsageLogORM.org_id == org_id, day >= first)
+                    .group_by(day)
+                )
+            ).all()
+        counted = {row[0]: row[1:] for row in rows}
+        activity = []
+        for offset in range(days):
+            date = first + timedelta(days=offset)
+            questions, uploads, tokens = counted.get(date, (0, 0, 0))
+            activity.append(
+                {
+                    "date": date.isoformat(),
+                    "questions": int(questions),
+                    "uploads": int(uploads),
+                    "tokens": int(tokens),
+                }
+            )
+        return activity

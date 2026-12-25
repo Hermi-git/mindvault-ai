@@ -40,6 +40,7 @@ def build_context(
     max_tokens: int,
     model: str = "gpt-4o-mini",
     separator: str = "\n\n",
+    label: Callable[[int, Document], str] | None = None,
 ) -> Tuple[str, List[Document]]:
     if max_tokens <= 0:
         raise ValueError("max_tokens must be > 0")
@@ -53,6 +54,8 @@ def build_context(
 
     for chunk in chunks:
         text = chunk.text or ""
+        if label is not None:
+            text = f"{label(len(used) + 1, chunk)}\n{text}"
         chunk_tokens = count(text)
         projected = total + chunk_tokens + (sep_tokens if parts else 0)
         if parts and projected > max_tokens:

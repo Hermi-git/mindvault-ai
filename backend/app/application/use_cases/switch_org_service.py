@@ -5,7 +5,6 @@ from app.domain.ports.inbound.auth.org_switch_inbound_contracts import (
     SwitchOrganizationResult,
     SwitchOrganizationUseCase,
 )
-from app.domain.ports.outbound.token_provider import TokenProvider
 
 
 class SwitchOrganizationService(SwitchOrganizationUseCase):
@@ -13,12 +12,12 @@ class SwitchOrganizationService(SwitchOrganizationUseCase):
         self,
         *,
         uow_factory,
-        token_provider: TokenProvider,
+        token_service,
         access_token_ttl_seconds: int,
         refresh_token_ttl_seconds: int,
     ) -> None:
         self._uow_factory = uow_factory
-        self._token_provider = token_provider
+        self._token_service = token_service
         self._access_token_ttl_seconds = access_token_ttl_seconds
         self._refresh_token_ttl_seconds = refresh_token_ttl_seconds
 
@@ -38,13 +37,12 @@ class SwitchOrganizationService(SwitchOrganizationUseCase):
                 "org_id": str(command.target_org_id),
                 "role": str(membership.role),
             }
-            access_token = self._token_provider.issue_access_token(
-                claims=claims,
-                expires_in_seconds=self._access_token_ttl_seconds,
+            # Same issuer as sign-in, so the API accepts and can refresh them.
+            access_token = await self._token_service.issue_access(
+                claims=claims, ttl_seconds=self._access_token_ttl_seconds
             )
-            refresh_token = self._token_provider.issue_refresh_token(
-                claims=claims,
-                expires_in_seconds=self._refresh_token_ttl_seconds,
+            refresh_token, _, _ = await self._token_service.issue_refresh(
+                claims=claims, ttl_seconds=self._refresh_token_ttl_seconds
             )
             return SwitchOrganizationResult(
                 access_token=access_token,

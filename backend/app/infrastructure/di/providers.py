@@ -14,6 +14,9 @@ from app.adapters.outbound.db.repositories.document_repository_impl import (
     SyncChunkRepositoryImpl,
     SyncDocumentRepositoryImpl,
 )
+from app.adapters.outbound.db.repositories.model_key_repository_impl import (
+    ModelKeyRepositoryImpl,
+)
 from app.adapters.outbound.db.repositories.password_hasher_impl import (
     BcryptPasswordHasher,
 )
@@ -21,6 +24,7 @@ from app.adapters.outbound.db.repositories.token_provider_impl import JwtTokenPr
 from app.adapters.outbound.db.repositories.uow_impl import SQLAlchemyUnitOfWork
 from app.adapters.outbound.db.session import SessionFactory
 from app.adapters.outbound.email.email_sender import NullEmailSender, SmtpEmailSender
+from app.adapters.outbound.llm.gemini_provider import GeminiAdapter
 from app.adapters.outbound.llm.openai_provider import OpenAIAdapter
 from app.adapters.outbound.loaders.docx_loader import DocxDocumentLoader
 from app.adapters.outbound.loaders.pdf_loader import PDFDocumentLoader
@@ -32,6 +36,7 @@ from app.adapters.outbound.vector.pinecone_store import PineconeVectorStore
 from app.application.services.chat_service import ChatService
 from app.application.services.hybrid_search_service import HybridSearchService
 from app.application.services.iam_service import IAMService
+from app.application.services.model_service import ModelService, Provider
 from app.application.services.usage_service import UsageService
 from app.application.use_cases.ingest_document import IngestDocumentService
 from app.application.use_cases.login_user_service import LoginUserService
@@ -55,6 +60,7 @@ from app.infrastructure.security.redis_services import (
     ThrottleService,
     TokenService,
 )
+from app.infrastructure.security.secret_box import SecretBox
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +164,7 @@ def get_login_user_service():
 def get_switch_org_service():
     return SwitchOrganizationService(
         uow_factory=get_uow_factory(),
-        token_provider=get_token_provider(),
+        token_service=get_token_service(),
         access_token_ttl_seconds=settings.access_token_ttl_seconds,
         refresh_token_ttl_seconds=settings.refresh_token_ttl_seconds,
     )
@@ -273,10 +279,32 @@ def get_hybrid_search_service() -> HybridSearchService:
     )
 
 
-def get_llm() -> OpenAIAdapter:
-    return OpenAIAdapter(
-        api_key=settings.openai_api_key,
-        model=settings.openai_model,
+def get_model_providers() -> list[Provider]:
+    """In order of preference: the first one with a key answers by default."""
+    return [
+        Provider(
+            id="gemini",
+            name="Gemini",
+            connect=GeminiAdapter,
+            models=settings.gemini_models,
+            shared_key=settings.gemini_api_key,
+        ),
+        Provider(
+            id="openai",
+            name="OpenAI",
+            connect=OpenAIAdapter,
+            models=settings.openai_models,
+            shared_key=settings.openai_api_key,
+        ),
+    ]
+
+
+@lru_cache(maxsize=1)
+def get_model_service() -> ModelService:
+    return ModelService(
+        providers=get_model_providers(),
+        keys=ModelKeyRepositoryImpl(session_factory=SessionFactory),
+        secret_box=SecretBox(settings.key_encryption_secret or settings.jwt_secret),
     )
 
 
@@ -284,11 +312,10 @@ def get_chat_service() -> ChatService:
     return ChatService(
         hybrid_search=get_hybrid_search_service(),
         reranker=get_reranker(),
-        llm=get_llm(),
+        models=get_model_service(),
         uow_factory=get_uow_factory(),
         candidate_pool=settings.retrieval_candidate_pool,
         context_max_tokens=settings.context_max_tokens,
-        model=settings.openai_model,
         usage_service=get_usage_service(),
     )
 

@@ -31,12 +31,14 @@ class HybridSearchService:
         normalization_method: str = "softmax",
         use_rrf: bool = True,
         rrf_k: int = 60,
+        document_ids: Optional[List[str]] = None,
     ) -> List[Document]:
         fts_task = asyncio.create_task(
             self._full_text_search.search(
                 query=user_query,
                 org_id=org_id,
                 top_k=top_k,
+                document_ids=document_ids,
             )
         )
 
@@ -46,6 +48,9 @@ class HybridSearchService:
                 query_vector=query_vector,
                 org_id=org_id,
                 top_k=top_k,
+                # Vectors are written to one namespace per organisation.
+                namespace=org_id,
+                document_ids=document_ids,
             )
         )
 

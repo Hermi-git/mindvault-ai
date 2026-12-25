@@ -76,3 +76,27 @@ def test_process_skips_already_ready() -> None:
         vector_store=FakeVectorStore(),
     )
     assert service.execute(document_id=doc.id) == 3
+
+
+@pytest.mark.unit
+def test_reprocessing_replaces_old_vectors_and_stores_positions() -> None:
+    doc = make_document(status=DocumentStatus.PENDING, storage_key="k1")
+    doc.chunk_count = 9
+    storage = FakeMemoryStorage()
+    storage.put_object(key="k1", data=b"\nSecond line.")
+    chunk_repo, vector = FakeSyncChunkRepo(), FakeVectorStore()
+    ProcessDocumentChunksService(
+        document_repository=FakeSyncDocumentRepo(documents={doc.id: doc}),
+        chunk_repository=chunk_repo,
+        object_storage=storage,
+        loader_registry=DocumentLoaderRegistry([TextDocumentLoader()]),
+        chunking_config=ChunkingConfig(),
+        embedding_provider=FakeEmbedder(),
+        vector_store=vector,
+    ).execute(document_id=doc.id)
+    assert vector.deleted == [{"document_id": str(doc.id), "org_id": str(doc.org_id)}]
+    assert chunk_repo.chunks[0].citation_line_start == 2
+    metadata = vector.upserted[0]["vectors"][0]["metadata"]
+    assert metadata["file_name"] == "test-doc"
+    assert metadata["line_from"] == 2
+    assert None not in metadata.values()

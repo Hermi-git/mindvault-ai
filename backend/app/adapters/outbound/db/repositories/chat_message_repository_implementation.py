@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select, delete as sa_delete
+from sqlalchemy import select, delete as sa_delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.chat_message import ChatMessage
@@ -48,6 +48,27 @@ class ChatMessageRepositoryImplementation(ChatMessageRepository):
         orms = list(result.scalars().all())
         orms.reverse()
         return [self._to_domain(orm) for orm in orms]
+
+    async def update_metadata(self, chat_message: ChatMessage) -> None:
+        await self.db_session.execute(
+            update(ChatMessageORM)
+            .where(ChatMessageORM.id == chat_message.id)
+            .values(metadata_json=chat_message.metadata)
+        )
+
+    async def list_saved(self, *, org_id: UUID, user_id: UUID) -> list[ChatMessage]:
+        saved_at = ChatMessageORM.metadata_json["saved_at"].astext
+        result = await self.db_session.execute(
+            select(ChatMessageORM)
+            .where(
+                ChatMessageORM.org_id == org_id,
+                ChatMessageORM.user_id == user_id,
+                saved_at.is_not(None),
+            )
+            .order_by(saved_at.desc())
+            .limit(200)
+        )
+        return [self._to_domain(orm) for orm in result.scalars()]
 
     async def delete_messages(self, session_id: UUID) -> None:
         stmt = sa_delete(ChatMessageORM).where(ChatMessageORM.session_id == session_id)

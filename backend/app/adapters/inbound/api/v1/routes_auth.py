@@ -17,12 +17,14 @@ from app.application.dto.requests import (
     SwitchOrgRequest,
 )
 from app.application.dto.responses import (
+    InvitationPreviewResponse,
     InviteMemberResponse,
     MFAEnrollResponse,
     MFAPartialResponse,
     MeResponse,
     MembersListResponse,
     OrganizationsListResponse,
+    ProfileResponse,
     RegisterResponse,
     SwitchOrgResponse,
     TokenPairResponse,
@@ -67,7 +69,7 @@ async def register(
     )
 
 
-@router.post("/login", response_model=TokenPairResponse)
+@router.post("/login", response_model=TokenPairResponse | MFAPartialResponse)
 async def login(
     payload: LoginRequest,
     request: Request,
@@ -185,6 +187,19 @@ async def me(claims: dict = Depends(get_current_claims)) -> MeResponse:
     )
 
 
+@router.get("/me/profile", response_model=ProfileResponse)
+async def my_profile(
+    claims: dict = Depends(get_current_claims),
+    iam_service=Depends(Container.get_iam_service),
+) -> ProfileResponse:
+    try:
+        return ProfileResponse(**await iam_service.get_profile(actor_claims=claims))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
 @router.get("/me/orgs", response_model=OrganizationsListResponse)
 async def list_my_organizations_me(
     page: int = Query(1, ge=1),
@@ -270,6 +285,22 @@ async def invite_member(
         invitation_token=invited["invitation_token"],
         invite_url=invited["invite_url"],
     )
+
+
+@router.post("/invitations/preview", response_model=InvitationPreviewResponse)
+async def preview_invitation(
+    payload: AcceptInvitationRequest,
+    iam_service=Depends(Container.get_iam_service),
+) -> InvitationPreviewResponse:
+    """What an invitation link is for. The signed token is the credential."""
+    try:
+        return InvitationPreviewResponse(
+            **await iam_service.preview_invitation(token=payload.invitation_token)
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
 
 
 @router.post("/invitations/register", response_model=RegisterResponse)

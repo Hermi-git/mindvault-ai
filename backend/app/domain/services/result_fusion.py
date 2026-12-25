@@ -127,17 +127,28 @@ def apply_reciprocal_rank_fusion(
         if doc.id not in doc_map:
             doc_map[doc.id] = doc
 
+    key_docs = {doc.id: doc for doc in key_results}
+    key_scores = {
+        doc.id: doc.key_score if doc.key_score is not None else doc.score
+        for doc in key_results
+    }
+
+    def key_metadata(doc_id: str) -> Dict[str, Any]:
+        return (key_docs[doc_id].metadata or {}) if doc_id in key_docs else {}
+
     fused_docs = [
         Document(
             id=doc_id,
             text=doc_map[doc_id].text,
             score=min(rrf_scores[doc_id], 1.0),
             source="hybrid",
-            metadata=doc_map[doc_id].metadata,
+            # The database row is the current truth, so it wins over metadata
+            # that was copied into the vector index at upload time.
+            metadata={**(doc_map[doc_id].metadata or {}), **key_metadata(doc_id)},
             vector_score=doc_map[doc_id].vector_score,
-            key_score=doc_map[doc_id].key_score,
+            key_score=key_scores.get(doc_id),
             rerank_score=None,
-            retrieval_sources=list(sources[doc_id]),
+            retrieval_sources=sorted(sources[doc_id]),
         )
         for doc_id in rrf_scores
     ]

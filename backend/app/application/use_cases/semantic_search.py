@@ -4,10 +4,7 @@ from typing import Any
 
 from app.application.services.hybrid_search_service import HybridSearchService
 from app.domain.ports.outbound.reranker import Reranker
-from app.domain.services.citation_policy import (
-    extract_citations_from_chunks,
-    rank_citations,
-)
+from app.domain.services.citation_policy import extract_citations_from_chunks
 from app.domain.value_objects.document import Document
 
 
@@ -50,21 +47,15 @@ class SemanticSearchService:
             top_k=top_k,
         )
 
-        citations = rank_citations(extract_citations_from_chunks(reranked))
-        citation_dicts = [c.__dict__ for c in citations]
-
-        items = [self._to_item(doc) for doc in reranked]
+        citation_dicts = [c.to_dict() for c in extract_citations_from_chunks(reranked)]
+        items = [
+            self._to_item(doc, citation)
+            for doc, citation in zip(reranked, citation_dicts)
+        ]
         return {"items": items, "citations": citation_dicts, "total": len(items)}
 
-    def _to_item(self, doc: Document) -> dict[str, Any]:
+    def _to_item(self, doc: Document, citation: dict[str, Any]) -> dict[str, Any]:
         metadata = doc.metadata or {}
-        citation = {
-            "source": metadata.get("file_name", "Unknown"),
-            "page_number": metadata.get("page_number"),
-            "line_from": metadata.get("line_from"),
-            "line_to": metadata.get("line_to"),
-            "score": doc.score,
-        }
         return {
             "id": doc.id,
             "text": doc.text,

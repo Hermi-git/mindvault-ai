@@ -35,6 +35,10 @@ class DocumentChunkResponse(BaseModel):
     content: str
     content_hash: str
     token_count_estimate: int
+    page_start: int | None = None
+    page_end: int | None = None
+    line_start: int | None = None
+    line_end: int | None = None
 
 
 class DocumentChunksResponse(BaseModel):
@@ -51,3 +55,26 @@ class DocumentListQuery(BaseModel):
     status: StrictStr | None = Field(
         default=None, pattern="^(pending|processing|ready|failed)$"
     )
+
+
+class TopicMapDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str
+    title: str
+    source_type: str
+    chunk_count: int
+    topics: list[str]
+
+
+class TopicMapLink(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source: str
+    target: str
+    strength: float
+    topics: list[str]
+
+
+class TopicMapResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    documents: list[TopicMapDocument]
+    links: list[TopicMapLink]

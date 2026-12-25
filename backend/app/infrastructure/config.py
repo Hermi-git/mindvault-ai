@@ -3,6 +3,10 @@ from __future__ import annotations
 import os
 
 
+def _listed(raw: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
 class Settings:
     environment: str = os.getenv("ENVIRONMENT", "development")
     database_url: str = os.getenv(
@@ -28,7 +32,7 @@ class Settings:
     login_hard_lock_seconds: int = int(os.getenv("LOGIN_HARD_LOCK_SECONDS", "86400"))
     invitation_signing_secret: str = os.getenv("INVITATION_SIGNING_SECRET", "").strip()
     frontend_base_url: str = os.getenv(
-        "FRONTEND_BASE_URL", "http://localhost:5173"
+        "FRONTEND_BASE_URL", "http://localhost:3000"
     ).rstrip("/")
     celery_broker_url: str = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/1")
     celery_result_backend: str = os.getenv(
@@ -69,7 +73,13 @@ class Settings:
     pinecone_index_name: str = os.getenv("PINECONE_INDEX_NAME", "mindvault")
 
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
-    openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    # The models offered on the keys above, separated by commas. The first is
+    # the default. People who add their own key can use every model it opens.
+    openai_models_raw: str = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+    gemini_models_raw: str = os.getenv("GEMINI_MODEL", "gemini-helium")
+    # Encrypts the keys people add. Changing it makes stored keys unreadable.
+    key_encryption_secret: str = os.getenv("KEY_ENCRYPTION_SECRET", "").strip()
 
     cohere_api_key: str = os.getenv("COHERE_API_KEY", "")
 
@@ -95,6 +105,14 @@ class Settings:
             for t in self.document_allowed_source_types_raw.split(",")
             if t.strip()
         }
+
+    @property
+    def openai_models(self) -> tuple[str, ...]:
+        return _listed(self.openai_models_raw) or ("gpt-6-luna",)
+
+    @property
+    def gemini_models(self) -> tuple[str, ...]:
+        return _listed(self.gemini_models_raw) or ("gemini-helium",)
 
     def validate(self) -> None:
         if self.environment.lower() in {"prod", "production"}:
